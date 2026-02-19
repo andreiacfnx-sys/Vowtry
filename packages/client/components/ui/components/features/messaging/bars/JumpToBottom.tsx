@@ -20,7 +20,11 @@ interface Props {
  */
 export function JumpToBottom(props: Props) {
   return (
-    <FloatingIndicator position="bottom" onClick={props.onClick}>
+    <FloatingIndicator
+      class="indicator jump_back"
+      position="bottom"
+      onClick={props.onClick}
+    >
       <Ripple />
       <span style={{ "flex-grow": 1 }}>
         <Trans>Viewing older messages</Trans>
