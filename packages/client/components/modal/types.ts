@@ -340,4 +340,7 @@ export type Modals =
         image?: string;
       }[];
       onCancel: () => void;
+    }
+  | {
+      type: "swap_user";
     };
