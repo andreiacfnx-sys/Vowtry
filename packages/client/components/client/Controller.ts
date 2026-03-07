@@ -4,6 +4,7 @@ import { detect } from "detect-browser";
 import { API, Client, ConnectionState } from "stoat.js";
 import { ProtocolV1 } from "stoat.js/lib/events/v1";
 
+import { DefaultHost } from "@revolt/instance";
 import { ModalControllerExtended } from "@revolt/modal";
 import type { State as ApplicationState } from "@revolt/state";
 import type { Session } from "@revolt/state/stores/Auth";
@@ -451,7 +452,7 @@ export default class ClientController {
 
   loginCached(unhold = false, cached = unhold) {
     const session = this.state.auth.getSession(unhold);
-    if (!session) return;
+    if (!session || this.#checkSwapInstance(true, unhold)) return;
     this.lifecycle.transition({
       type: cached ? TransitionType.LoginCached : TransitionType.LoginUncached,
       session,
@@ -530,6 +531,7 @@ export default class ClientController {
       _id: session._id,
       token: session.token,
       userId: session.user_id,
+      host: this.instance.host,
       valid: false,
     };
 
@@ -560,6 +562,40 @@ export default class ClientController {
     if (user) this.state.auth.cacheUserInfo(user);
   }
 
+  /** Check if instance matches auth, and switch if it doesn't */
+  #checkSwapInstance(swapUser: boolean, unhold = true) {
+    const host = this.instance.host || DefaultHost,
+      ses = this.state.auth.getSession();
+    if (ses && (ses.host || DefaultHost) !== host) {
+      //First try to find an account that fits this instance
+      if (swapUser) {
+        const sl = this.state.auth.getSaved();
+        //Iterate backwards to prefer last-used
+        for (let i = sl.length - 1; i >= 0; --i)
+          if ((sl[i].host || DefaultHost) === host) {
+            this.#swapSession(sl[i].userId);
+            this.lifecycle.transition({
+              type: TransitionType.LoginCached,
+              session: this.state.auth.getSession()!,
+            });
+            return true;
+          }
+      }
+      //None found? No prob
+      if (unhold) {
+        //Swap to old instance & login
+        setTimeout(() => this.instance.switchTo(ses.host || DefaultHost), 1);
+      } else {
+        //Login to new instance
+        //TODO Still time here to cache intended link dest via location.pathname
+        //before it changes & attempt to jump after login
+        this.stow(false);
+        setTimeout(() => this.instance.switchTo(host), 1);
+      }
+      return true;
+    }
+  }
+
   /** True if the user session is about to be swapped */
   isSwapping() {
     return this.#swapping;
@@ -578,6 +614,7 @@ export default class ClientController {
 
   swapAccount(userId: string) {
     this.#swapSession(userId);
+    if (this.#checkSwapInstance(false)) return;
     this.lifecycle.transition({
       type: TransitionType.Dispose,
     });
