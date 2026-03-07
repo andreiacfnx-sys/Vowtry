@@ -11,6 +11,7 @@ import { SetStoreFunction, createStore } from "solid-js/store";
 import equal from "fast-deep-equal";
 import localforage from "localforage";
 
+import { useInstance } from "@revolt/instance";
 import { SlideDrawer } from "@revolt/ui/components/navigation/SlideDrawer";
 
 import { AbstractStore, Store } from "./stores";
@@ -185,14 +186,14 @@ export class State {
   /**
    * Hydrate the state from disk and run side-effects
    */
-  async hydrate() {
+  async hydrate(dbHost: string) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const userId = ((await this.dbGlobal.getItem("auth")) as any)?.session
       ?.userId;
 
     //If session exists, use session store
     this.db = userId
-      ? localforage.createInstance({ name: `@${userId}` })
+      ? localforage.createInstance({ name: `${dbHost}@${userId}` })
       : this.dbGlobal;
 
     // load all data first
@@ -228,10 +229,13 @@ const stateContext = createContext<State>(null! as State);
  * Mount state context
  */
 export function StateContext(props: { children?: JSX.Element }) {
+  const instance = useInstance();
   const stateLocal = new State();
   const [ready, setReady] = createSignal(false);
 
-  onMount(() => stateLocal.hydrate().then(() => setReady(true)));
+  onMount(() =>
+    stateLocal.hydrate(instance.host ?? "").then(() => setReady(true)),
+  );
 
   return (
     <stateContext.Provider value={stateLocal}>

@@ -186,9 +186,9 @@ render(
     <DeviceContext>
       <SnackbarProvider controller={snackbarCtrl}>
         <Router>
-          {/* <Route path="/i/:host" component={InstanceContext}>
+          <Route path="/i/:host" component={InstanceContext}>
             {routes()}
-          </Route> */}
+          </Route>
           <Route path="/" component={InstanceContext}>
             {routes()}
           </Route>
