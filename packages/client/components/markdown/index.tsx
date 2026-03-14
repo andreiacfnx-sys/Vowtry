@@ -47,7 +47,7 @@ import {
   unicodeEmojiHandler,
 } from "./plugins/unicodeEmoji";
 import { remarkInsertBreaks, sanitise } from "./sanitise";
-import { childrenToSolid } from "./solid-markdown/ast-to-solid";
+import { Container, childrenToSolid } from "./solid-markdown/ast-to-solid";
 import { defaults } from "./solid-markdown/defaults";
 
 /**
@@ -299,6 +299,11 @@ export interface MarkdownProps {
   content?: string;
 
   /**
+   * Container to wrap render in
+   */
+  container?: Container;
+
+  /**
    * Whether to prevent big emoji from rendering
    */
   disallowBigEmoji?: boolean;
@@ -383,6 +388,7 @@ export function Markdown(props: MarkdownProps) {
           ...defaults,
           // @ts-expect-error it doesn't like the td component
           components: components(),
+          container: props.container,
           message,
         },
         schema: html,
