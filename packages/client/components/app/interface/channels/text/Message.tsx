@@ -346,7 +346,9 @@ export function Message(props: Props) {
           <Match when={props.message.content}>
             <Markdown
               content={props.message.content}
-              container={(md) => <BreakText>{md}</BreakText>}
+              container={(md) => (
+                <BreakText class="message_body">{md}</BreakText>
+              )}
             />
           </Match>
         </Switch>
