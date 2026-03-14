@@ -13,6 +13,7 @@ import remarkRehype from "remark-rehype";
 import { unified } from "unified";
 import { VFile } from "vfile";
 
+import { useMessage } from "@revolt/app";
 import * as elements from "./elements";
 import { injectEmojiSize } from "./emoji/util";
 import { RenderCodeblock } from "./plugins/Codeblock";
@@ -358,6 +359,8 @@ export function renderChangelogMarkdown(content: string) {
  * Remark renderer component
  */
 export function Markdown(props: MarkdownProps) {
+  const { message } = useMessage();
+
   /**
    * Render some given Markdown content
    * @param content content
@@ -380,6 +383,7 @@ export function Markdown(props: MarkdownProps) {
           ...defaults,
           // @ts-expect-error it doesn't like the td component
           components: components(),
+          message,
         },
         schema: html,
         listDepth: 0,
@@ -395,8 +399,8 @@ export function Markdown(props: MarkdownProps) {
   // If it ever updates, re-render the whole tree:
   createEffect(
     on(
-      () => props.content,
-      (content) => setChildren(render(content)),
+      [() => props.content, () => message?.embeds],
+      (data) => setChildren(render(data[0])),
       { defer: true },
     ),
   );
