@@ -1,4 +1,12 @@
-import { For, Match, Show, Switch, createSignal } from "solid-js";
+import {
+  For,
+  Match,
+  Show,
+  Suspense,
+  Switch,
+  createSignal,
+  lazy,
+} from "solid-js";
 
 import { Trans } from "@lingui-solid/solid/macro";
 import { css } from "styled-system/css";
@@ -33,6 +41,9 @@ import {
 
 import MDPalette from "@material-design-icons/svg/outlined/palette.svg?component-solid";
 
+const MonacoEditor = lazy(
+  () => import("@revolt/ui/components/features/monaco/Monaco"),
+);
 /**
  * All appearance options for the client
  */
@@ -408,6 +419,18 @@ export function AppearanceMenu() {
             {(pack) => <EmojiPack pack={pack} />}
           </For>
         </TextField.Select>
+        <Text class="label">
+          <Trans>Custom CSS (WIP)</Trans>
+        </Text>
+        <Suspense>
+          <MonacoEditor
+            defaultValue={state.theme.customCSS}
+            onChange={(_, model) => {
+              state.theme.customCSS =
+                model?.getValue() ?? state.theme.customCSS;
+            }}
+          />
+        </Suspense>
       </Column>
     </Column>
   );
