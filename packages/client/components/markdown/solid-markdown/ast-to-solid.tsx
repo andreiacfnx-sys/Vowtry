@@ -123,6 +123,7 @@ export type Options = {
   components: Components;
   container?: Container;
   message?: Message;
+  embeds?: MessageEmbed[];
 };
 
 const own = {}.hasOwnProperty;
@@ -143,7 +144,7 @@ export function childrenToSolid(
 
   //Copy embeds to track use
   const msgRoot = isRoot ? context.options.message : undefined;
-  if (msgRoot?.embeds) context._embeds = [...msgRoot.embeds];
+  if (msgRoot?.embeds) context._embeds = msgRoot.embeds.slice();
 
   while (++childIndex < node.children.length) {
     const child = node.children[childIndex] as
@@ -176,8 +177,8 @@ export function childrenToSolid(
     children = [context.options.container(children)];
 
   //Append unused embeds
-  if (msgRoot?.embeds)
-    for (const em of context._embeds!) children.push(<Embed embed={em} />);
+  if (isRoot && context._embeds)
+    for (const em of context._embeds) children.push(<Embed embed={em} />);
 
   return children;
 }

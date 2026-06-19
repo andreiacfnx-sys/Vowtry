@@ -13,7 +13,7 @@ import remarkRehype from "remark-rehype";
 import { unified } from "unified";
 import { VFile } from "vfile";
 
-import { useMessage } from "@revolt/app";
+import { Message } from "stoat.js";
 import * as elements from "./elements";
 import { injectEmojiSize } from "./emoji/util";
 import { RenderCodeblock } from "./plugins/Codeblock";
@@ -304,6 +304,12 @@ export interface MarkdownProps {
   container?: Container;
 
   /**
+   * Parent message (**DO NOT** use this for any Markdown other than the
+   * root-level content of a message, else it will cause infinite recursion)
+   */
+  message?: Message;
+
+  /**
    * Whether to prevent big emoji from rendering
    */
   disallowBigEmoji?: boolean;
@@ -363,8 +369,6 @@ export function renderChangelogMarkdown(content: string) {
  * Remark renderer component
  */
 export function Markdown(props: MarkdownProps) {
-  const { message } = useMessage();
-
   /**
    * Render some given Markdown content
    * @param content content
@@ -388,7 +392,7 @@ export function Markdown(props: MarkdownProps) {
           // @ts-expect-error it doesn't like the td component
           components: components(),
           container: props.container,
-          message,
+          message: props.message,
         },
         schema: html,
       },
@@ -403,7 +407,7 @@ export function Markdown(props: MarkdownProps) {
   // If it ever updates, re-render the whole tree:
   createEffect(
     on(
-      [() => props.content, () => message?.embeds],
+      [() => props.content, () => props.message?.embeds],
       (data) => setChildren(render(data[0])),
       { defer: true },
     ),
