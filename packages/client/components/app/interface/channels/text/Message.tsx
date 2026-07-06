@@ -12,11 +12,7 @@ import {
 } from "solid-js";
 
 import { useLingui } from "@lingui-solid/solid/macro";
-import {
-  ImageEmbed,
-  Message as MessageInterface,
-  WebsiteEmbed,
-} from "stoat.js";
+import { Message as MessageInterface } from "stoat.js";
 import { cva } from "styled-system/css";
 import { styled } from "styled-system/jsx";
 import { decodeTime } from "ulid";
@@ -49,17 +45,6 @@ import {
 import { startsWithPackPUA } from "@revolt/markdown/emoji/UnicodeEmoji";
 import { MediaPickerProps } from "@revolt/ui/components/features/messaging/composition/picker/CompositionMediaPicker";
 import { EditMessage } from "./EditMessage";
-
-/**
- * Regex for matching URLs
- */
-const RE_URL =
-  /[(http(s)?)://(www.)?a-zA-Z0-9@:%._+~#=]{2,256}\.[a-z]{2,6}\b([-a-zA-Z0-9@:%_+.~#?&//=]*)/;
-
-/**
- * Regex for matching gif providers
- */
-const GIF_PROVIDERS_REGEX = /^https:\/\/(tenor\.com|gifbox\.me|giphy\.com)/;
 
 interface Props {
   /**
@@ -125,26 +110,6 @@ export function Message(props: Props) {
   const [isHovering, setIsHovering] = createSignal(false);
   const [reactPicker, setReactPicker] = createSignal<MediaPickerProps>();
   let msgRef!: HTMLDivElement;
-
-  /**
-   * Determine whether this message only contains a GIF
-   */
-  const isOnlyGIF = () =>
-    props.message.embeds &&
-    props.message.embeds.length === 1 &&
-    ((props.message.embeds[0].type === "Website" &&
-      ((props.message.embeds[0] as WebsiteEmbed).specialContent?.type ===
-        "GIF" ||
-        !!(
-          (props.message.embeds[0] as WebsiteEmbed).originalUrl ||
-          (props.message.embeds[0] as WebsiteEmbed).url
-        )?.match(GIF_PROVIDERS_REGEX))) ||
-      (props.message.embeds[0].type === "Image" &&
-        !!(props.message.embeds[0] as ImageEmbed).url?.match(
-          GIF_PROVIDERS_REGEX,
-        ))) &&
-    props.message.content &&
-    !props.message.content.replace(RE_URL, "").length;
 
   /**
    * React with an emoji
@@ -368,23 +333,30 @@ export function Message(props: Props) {
             return <></>;
           }}
         </CompositionMediaPicker>
-        <Switch>
+        <Switch
+          fallback={
+            <For each={props.message.embeds}>
+              {(em) => <Embed embed={em} />}
+            </For>
+          }
+        >
           <Match when={props.editing}>
             <EditMessage message={props.message} />
           </Match>
-          <Match when={props.message.content && !isOnlyGIF()}>
-            <BreakText>
-              <Markdown content={props.message.content!} />
-            </BreakText>
+          <Match when={props.message.content}>
+            <Markdown
+              content={props.message.content}
+              message={props.message}
+              container={(md) => (
+                <BreakText class="message_body">{md}</BreakText>
+              )}
+            />
           </Match>
         </Switch>
         <For each={props.message.attachments}>
           {(attachment) => (
             <Attachment message={props.message} file={attachment} />
           )}
-        </For>
-        <For each={props.message.embeds}>
-          {(embed) => <Embed embed={embed} />}
         </For>
         <Reactions
           reactions={
