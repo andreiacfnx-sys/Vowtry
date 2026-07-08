@@ -4,10 +4,12 @@ import { detect } from "detect-browser";
 import { API, Client, ConnectionState } from "stoat.js";
 import { ProtocolV1 } from "stoat.js/lib/events/v1";
 
-import { CONFIGURATION } from "@revolt/common";
+import { DefaultHost } from "@revolt/instance";
 import { ModalControllerExtended } from "@revolt/modal";
 import type { State as ApplicationState } from "@revolt/state";
 import type { Session } from "@revolt/state/stores/Auth";
+
+import Instance from "../instance/Instance";
 import { killServiceWorkerSubscription } from "./NotificationsController";
 
 export enum State {
@@ -120,47 +122,13 @@ class Lifecycle {
   }
 
   private dispose() {
-    if (this.client) {
-      this.client.logout();
-    }
+    this.client = this.#controller.instance.newClient();
 
-    this.client = new Client({
-      baseURL: CONFIGURATION.DEFAULT_API_URL,
-      autoReconnect: false,
-      syncUnreads: true,
-      debug: import.meta.env.DEV,
-      channelIsMuted: (channel) =>
-        this.#controller.state.notifications.isMuted(channel),
-      channelExclusiveMuted: (channel) =>
-        this.#controller.state.notifications.isChannelMuted(channel),
-    });
+    this.client.options.channelIsMuted = (ch) =>
+      this.#controller.state.notifications.isMuted(ch);
 
-    this.client.configuration = {
-      revolt: String(),
-      app: String(),
-      build: {} as never,
-      features: {
-        autumn: {
-          enabled: true,
-          url: CONFIGURATION.DEFAULT_MEDIA_URL,
-        },
-        january: {
-          enabled: true,
-          url: CONFIGURATION.DEFAULT_PROXY_URL,
-        },
-        captcha: {} as never,
-        email: true,
-        invite_only: false,
-        livekit: {
-          enabled: false,
-          nodes: [],
-        },
-        legal_links: {} as never,
-        limits: {} as never,
-      },
-      vapid: String(),
-      ws: CONFIGURATION.DEFAULT_WS_URL,
-    };
+    this.client.options.channelExclusiveMuted = (ch) =>
+      this.#controller.state.notifications.isChannelMuted(ch);
 
     this.client.events.on("state", this.onState);
     this.client.on("ready", this.onReady);
@@ -182,16 +150,13 @@ class Lifecycle {
 
     switch (nextState) {
       case State.LoggingIn:
-        this.client.api.get("/onboard/hello").then(({ onboarding }) => {
-          if (onboarding) {
-            this.transition({
-              type: TransitionType.NoUser,
-            });
-          } else {
-            this.client.connect();
-          }
-        });
-
+        this.client.api
+          .get("/onboard/hello")
+          .then(({ onboarding }) => {
+            if (onboarding) this.transition({ type: TransitionType.NoUser });
+            else this.client.connect();
+          })
+          .catch((e) => this.showError(e));
         break;
       case State.Connecting:
       case State.Reconnecting:
@@ -204,10 +169,12 @@ class Lifecycle {
         break;
       case State.Dispose:
         this.dispose();
-        this.transition({
-          type: TransitionType.Ready,
-        });
-        this.#setLoadedOnce(false);
+        if (this.#controller.state.auth.getSession()) {
+          this.#controller.loginCached();
+        } else {
+          this.transition({ type: TransitionType.Ready });
+          this.#setLoadedOnce(false);
+        }
         break;
       case State.Disconnected:
         this.#connectionFailures++;
@@ -238,31 +205,55 @@ class Lifecycle {
     }
   }
 
+  private logout() {
+    this.client.logout();
+    this.client = null!;
+    this.#enter(State.Dispose);
+  }
+
   transition(transition: Transition) {
     console.debug("Received transition", transition.type);
 
-    if (transition.type === TransitionType.DisposeOnly) {
-      this.dispose();
-      return;
+    switch (transition.type) {
+      case TransitionType.DisposeOnly:
+        this.dispose();
+        return;
+      case TransitionType.Dispose:
+        this.#enter(State.Dispose);
+        return;
+      case TransitionType.Logout:
+        this.logout();
+        return;
+      case TransitionType.PermanentFailure:
+        this.#permanentError = transition.error;
+        this.#enter(State.Error);
+        return;
     }
 
     const currentState = this.state();
     switch (currentState) {
+      case State.Dispose:
+        if (transition.type === TransitionType.Ready) {
+          this.#enter(State.Ready);
+        }
+      // eslint-disable-next-line no-fallthrough
       case State.Ready:
-        if (transition.type === TransitionType.LoginUncached) {
-          this.client.useExistingSession({
-            ...transition.session,
-            user_id: transition.session.userId,
-          });
+        switch (transition.type) {
+          case TransitionType.LoginUncached:
+            this.client.useExistingSession({
+              ...transition.session,
+              user_id: transition.session.userId,
+            });
 
-          this.#enter(State.LoggingIn);
-        } else if (transition.type === TransitionType.LoginCached) {
-          this.client.useExistingSession({
-            ...transition.session,
-            user_id: transition.session.userId,
-          });
+            this.#enter(State.LoggingIn);
+            break;
+          case TransitionType.LoginCached:
+            this.client.useExistingSession({
+              ...transition.session,
+              user_id: transition.session.userId,
+            });
 
-          this.#enter(State.Connecting);
+            this.#enter(State.Connecting);
         }
         break;
       case State.LoggingIn:
@@ -273,28 +264,20 @@ class Lifecycle {
           case TransitionType.NoUser:
             this.#enter(State.Onboarding);
             break;
-          case TransitionType.PermanentFailure:
-          case TransitionType.TemporaryFailure:
-            // TODO: relay error
-            this.#enter(State.Error);
-            break;
         }
         break;
       case State.Onboarding:
         if (transition.type === TransitionType.UserCreated) {
           this.#enter(State.Connecting);
         } else if (transition.type === TransitionType.Cancel) {
-          this.#enter(State.Dispose);
+          this.logout();
         }
         break;
       case State.Error:
         if (transition.type === TransitionType.Dismiss) {
-          this.#enter(State.Dispose);
-        }
-        break;
-      case State.Dispose:
-        if (transition.type === TransitionType.Ready) {
-          this.#enter(State.Ready);
+          if (this.permanentError === "InvalidSession")
+            this.#controller.state.auth.removeSession();
+          this.logout();
         }
         break;
       case State.Connecting:
@@ -305,22 +288,12 @@ class Lifecycle {
           case TransitionType.TemporaryFailure:
             this.#enter(State.Disconnected);
             break;
-          case TransitionType.PermanentFailure:
-            this.#permanentError = transition.error;
-            this.#enter(State.Error);
-            break;
-          case TransitionType.Logout:
-            this.#enter(State.Dispose);
-            break;
         }
         break;
       case State.Connected:
         switch (transition.type) {
           case TransitionType.TemporaryFailure:
             this.#enter(State.Disconnected);
-            break;
-          case TransitionType.Logout:
-            this.#enter(State.Dispose);
             break;
         }
         break;
@@ -332,9 +305,6 @@ class Lifecycle {
           case TransitionType.Retry:
             this.#enter(State.Reconnecting);
             break;
-          case TransitionType.Logout:
-            this.#enter(State.Dispose);
-            break;
         }
         break;
       case State.Reconnecting:
@@ -345,13 +315,6 @@ class Lifecycle {
           case TransitionType.TemporaryFailure:
             this.#enter(State.Disconnected);
             break;
-          case TransitionType.PermanentFailure:
-            // TODO: relay error
-            this.#enter(State.Error);
-            break;
-          case TransitionType.Logout:
-            this.#enter(State.Dispose);
-            break;
         }
         break;
       case State.Offline:
@@ -361,9 +324,6 @@ class Lifecycle {
             break;
           case TransitionType.Retry:
             this.#enter(State.Reconnecting);
-            break;
-          case TransitionType.Logout:
-            this.#enter(State.Dispose);
             break;
         }
         break;
@@ -400,21 +360,13 @@ class Lifecycle {
       case ConnectionState.Disconnected:
         if (this.client.events.lastError) {
           if (this.client.events.lastError.type === "revolt") {
-            // if (this.client.events.lastError.data.type == 'InvalidSession') {
-
-            this.transition({
-              type: TransitionType.PermanentFailure,
-              error: this.client.events.lastError.data.type,
-            });
-
+            this.showError(this.client.events.lastError.data.type);
             break;
           }
         }
-
         this.transition({
           type: TransitionType.TemporaryFailure,
         });
-
         break;
     }
   }
@@ -424,6 +376,14 @@ class Lifecycle {
    */
   get permanentError() {
     return this.#permanentError!;
+  }
+
+  /** Redirect to client error page */
+  showError(e: string) {
+    this.transition({
+      type: TransitionType.PermanentFailure,
+      error: e,
+    });
   }
 }
 
@@ -446,29 +406,34 @@ export default class ClientController {
    */
   readonly state: ApplicationState;
 
-  /**
-   * A memo to prevent isLoggedIn from bouncing when reconnecting
-   */
-  private isLoggedInState: Accessor<boolean>;
+  isLoggedIn: Accessor<boolean>;
+  #swapping = false;
+
+  /** Stoat instance the client belongs to. Also accessible via `useInstance()` */
+  readonly instance: Instance;
 
   /**
    * Construct new client controller
    */
-  constructor(state: ApplicationState) {
+  constructor(state: ApplicationState, instance: Instance) {
     this.state = state;
+    this.instance = instance;
     this.api = new API.API({
-      baseURL: CONFIGURATION.DEFAULT_API_URL,
+      baseURL: instance.apiUrl,
     });
 
     this.lifecycle = new Lifecycle(this);
 
     this.login = this.login.bind(this);
     this.logout = this.logout.bind(this);
+    this.stow = this.stow.bind(this);
+    this.swapAccount = this.swapAccount.bind(this);
     this.selectUsername = this.selectUsername.bind(this);
-    this.isLoggedIn = this.isLoggedIn.bind(this);
     this.isError = this.isError.bind(this);
+    this.isSwapping = this.isSwapping.bind(this);
 
-    this.isLoggedInState = createMemo(() =>
+    //A memo to prevent isLoggedIn from bouncing when reconnecting
+    this.isLoggedIn = createMemo(() =>
       [
         State.Connecting,
         State.Connected,
@@ -478,25 +443,20 @@ export default class ClientController {
       ].includes(this.lifecycle.state()),
     );
 
-    const session = state.auth.getSession();
-    if (session) {
-      this.lifecycle.transition({
-        type: TransitionType.LoginCached,
-        session,
-      });
-    }
-  }
-
-  getCurrentClient() {
-    return this.lifecycle.client;
-  }
-
-  isLoggedIn() {
-    return this.isLoggedInState();
+    this.loginCached(false, true);
   }
 
   isError() {
     return this.lifecycle.state() === State.Error;
+  }
+
+  loginCached(unhold = false, cached = unhold) {
+    const session = this.state.auth.getSession(unhold);
+    if (!session || this.#checkSwapInstance(true, unhold)) return;
+    this.lifecycle.transition({
+      type: cached ? TransitionType.LoginCached : TransitionType.LoginUncached,
+      session,
+    });
   }
 
   /**
@@ -560,33 +520,35 @@ export default class ClientController {
         }
       }
 
-      if (session.result === "MFA") {
-        throw "Cancelled";
-      }
+      if (session.result === "MFA") throw "Cancelled";
     }
 
     if (session.result === "Disabled") {
-      // TODO
-      alert("Account is disabled, run special logic here.");
-      return;
+      return this.lifecycle.showError("This account is disabled.");
     }
 
     const createdSession = {
       _id: session._id,
       token: session.token,
       userId: session.user_id,
+      host: this.instance.host,
       valid: false,
     };
 
-    this.state.auth.setSession(createdSession);
-    this.lifecycle.transition({
-      type: TransitionType.LoginUncached,
-      session: createdSession,
-    });
+    try {
+      this.state.auth.addSession(createdSession);
+      this.lifecycle.transition({
+        type: TransitionType.LoginUncached,
+        session: createdSession,
+      });
+      return true;
+    } catch (e) {
+      modals.openModal({ type: "error2", error: e });
+    }
   }
 
   async selectUsername(username: string) {
-    await this.lifecycle.client.api.post("/onboard/complete", {
+    await this.instance.client.api.post("/onboard/complete", {
       username,
     });
 
@@ -595,9 +557,82 @@ export default class ClientController {
     });
   }
 
+  #cacheUserInfo() {
+    const user = this.instance.client.user;
+    if (user) this.state.auth.cacheUserInfo(user);
+  }
+
+  /** Check if instance matches auth, and switch if it doesn't */
+  #checkSwapInstance(swapUser: boolean, unhold = true) {
+    const host = this.instance.host || DefaultHost,
+      ses = this.state.auth.getSession();
+    if (ses && (ses.host || DefaultHost) !== host) {
+      //First try to find an account that fits this instance
+      if (swapUser) {
+        const sl = this.state.auth.getSaved();
+        //Iterate backwards to prefer last-used
+        for (let i = sl.length - 1; i >= 0; --i)
+          if ((sl[i].host || DefaultHost) === host) {
+            this.#swapSession(sl[i].userId);
+            this.lifecycle.transition({
+              type: TransitionType.LoginCached,
+              session: this.state.auth.getSession()!,
+            });
+            return true;
+          }
+      }
+      //None found? No prob
+      if (unhold) {
+        //Swap to old instance & login
+        setTimeout(() => this.instance.switchTo(ses.host || DefaultHost), 1);
+      } else {
+        //Login to new instance
+        //TODO Still time here to cache intended link dest via location.pathname
+        //before it changes & attempt to jump after login
+        this.stow(false);
+        setTimeout(() => this.instance.switchTo(host), 1);
+      }
+      return true;
+    }
+  }
+
+  /** True if the user session is about to be swapped */
+  isSwapping() {
+    return this.#swapping;
+  }
+
+  #swapSession(userId: string) {
+    try {
+      this.#cacheUserInfo();
+      this.#swapping = true;
+      this.state.auth.swapSession(userId);
+    } catch (e) {
+      this.#swapping = false;
+      throw e;
+    }
+  }
+
+  swapAccount(userId: string) {
+    this.#swapSession(userId);
+    if (this.#checkSwapInstance(false)) return;
+    this.lifecycle.transition({
+      type: TransitionType.Dispose,
+    });
+  }
+
+  /** Stow current session and display the login screen */
+  stow(dispose = true) {
+    this.#cacheUserInfo();
+    this.state.auth.holdSession();
+    if (dispose)
+      this.lifecycle.transition({
+        type: TransitionType.Dispose,
+      });
+  }
+
   logout() {
     this.state.settings.resetNotificationsState();
-    killServiceWorkerSubscription(this.getCurrentClient(), true);
+    killServiceWorkerSubscription(this.instance.client, true);
     this.state.auth.removeSession();
     this.lifecycle.transition({
       type: TransitionType.Logout,
