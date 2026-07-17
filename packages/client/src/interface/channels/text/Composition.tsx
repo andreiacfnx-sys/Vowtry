@@ -142,9 +142,8 @@ export function MessageComposition(props: Props) {
 
   const maxMessageLength = () => {
     const cl = client();
-    return cl.configured()
-      ? (cl.configuration?.features.limits.default.message_length ?? 2000)
-      : 2000;
+    if (!cl.configured()) return 2000;
+    return cl.limits?.message_length ?? 2000;
   };
 
   const isAlmostTooLong = () => messageLength() > maxMessageLength() - 200;
@@ -295,8 +294,8 @@ export function MessageComposition(props: Props) {
     const validFiles: File[] = [];
 
     const maxSize = client().configured()
-      ? (client().configuration?.features.limits.default.file_upload_size_limits
-          .attachments ?? CONFIGURATION.MAX_FILE_SIZE)
+      ? (client().limits?.file_upload_size_limits.attachments ??
+        CONFIGURATION.MAX_FILE_SIZE)
       : CONFIGURATION.MAX_FILE_SIZE;
 
     for (const file of files) {
