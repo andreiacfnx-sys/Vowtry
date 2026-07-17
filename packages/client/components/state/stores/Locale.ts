@@ -5,7 +5,7 @@ import {
   loadAndSwitchLocale,
 } from "@revolt/i18n";
 import type { LocaleOptions } from "@revolt/i18n/Languages";
-import { updateTimeLocaleOptions } from "@revolt/i18n/dayjs";
+import { loadTimeLocale, updateTimeLocaleOptions } from "@revolt/i18n/dayjs";
 
 import { State } from "..";
 
@@ -82,6 +82,13 @@ export class Locale extends AbstractStore<"locale", TypeLocale> {
   }
 
   /**
+   * Get current locale options
+   */
+  getOptions(): LocaleOptions {
+    return this.get().options;
+  }
+
+  /**
    * Switch to another language
    * @param language Language
    */
@@ -111,4 +118,23 @@ export class Locale extends AbstractStore<"locale", TypeLocale> {
       timeFormat,
     });
   }
+
+  /**
+   * Clear date format override, reverting to the locale's default
+   */
+  clearDateFormat(): void {
+    this.set("options", "dateFormat", undefined);
+    const { lang, options } = this.get();
+    loadTimeLocale(Languages[lang], options);
+  }
+
+  /**
+   * Clear time format override, reverting to the locale's default
+   */
+  clearTimeFormat(): void {
+    this.set("options", "timeFormat", undefined);
+    const { lang, options } = this.get();
+    loadTimeLocale(Languages[lang], options);
+  }
 }
+
