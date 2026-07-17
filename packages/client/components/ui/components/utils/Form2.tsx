@@ -10,7 +10,7 @@ import {
   splitProps,
 } from "solid-js";
 
-import { Trans } from "@lingui-solid/solid/macro";
+import { Trans, useLingui } from "@lingui-solid/solid/macro";
 import { VirtualContainer } from "@minht11/solid-virtual-container";
 import { css } from "styled-system/css";
 import { styled } from "styled-system/jsx";
@@ -26,6 +26,7 @@ import {
 import { TextEditor2 } from "../features/texteditor/TextEditor2";
 import { Row } from "../layout";
 
+import { ALLOWED_IMAGE_TYPES } from "@revolt/state/stores/Draft";
 import { FileInput } from "./files";
 
 /**
@@ -34,9 +35,15 @@ import { FileInput } from "./files";
 const FormTextField = (
   props: {
     control: IFormControl<string>;
+    validationPattern?: RegExp;
+    patternError?: string;
   } & ComponentProps<typeof TextField>,
 ) => {
-  const [local, remote] = splitProps(props, ["control"]);
+  const [local, remote] = splitProps(props, [
+    "control",
+    "validationPattern",
+    "patternError",
+  ]);
 
   return (
     <>
@@ -44,8 +51,18 @@ const FormTextField = (
         {...remote}
         value={local.control.value}
         oninput={(e) => {
-          local.control.setValue(e.currentTarget.value);
+          const value = e.currentTarget.value;
+          local.control.setValue(value);
           local.control.markDirty(true);
+
+          if (local.validationPattern && local.patternError) {
+            if (!local.validationPattern.test(value)) {
+              local.control.setErrors({ pattern: local.patternError });
+              return;
+            }
+
+            local.control.setErrors(null);
+          }
         }}
         required={local.control.isRequired}
         disabled={local.control.isDisabled}
@@ -147,12 +164,28 @@ const FormFileInput = (
   props: {
     label?: string;
     control: IFormControl<File[] | string | null>;
+    types?: string[];
+    maxSize?: number;
+    typeError?: string;
+    sizeError?: string;
   } & Pick<
     ComponentProps<typeof FileInput>,
     "accept" | "imageAspect" | "imageRounded" | "imageJustify" | "allowRemoval"
   >,
 ) => {
-  const [local, remote] = splitProps(props, ["label", "control"]);
+  const [local, remote] = splitProps(props, [
+    "label",
+    "control",
+    "types",
+    "maxSize",
+    "typeError",
+    "sizeError",
+    "accept",
+  ]);
+
+  const effectiveTypes = ALLOWED_IMAGE_TYPES;
+
+  const { t } = useLingui();
 
   return (
     <>
@@ -161,21 +194,48 @@ const FormFileInput = (
       </Show>
       <FileInput
         {...remote}
+        accept={effectiveTypes?.join(",")}
         file={local.control.value}
         onFiles={(files) => {
-          // TODO: do validation of files here
+          if (!files || files.length === 0) {
+            local.control.setValue(null);
+            local.control.markDirty(true);
+            return;
+          }
 
+          const file = files[0];
+          const displayTypes = effectiveTypes.map(
+            (m) => `*.${m.split("/")[1]}`,
+          );
+
+          // Type validation
+          if (effectiveTypes && !effectiveTypes.includes(file.type)) {
+            local.control.setErrors({
+              type:
+                local.typeError ||
+                t`File type not supported, only ${displayTypes.join(", ")} are allowed.`,
+            });
+            local.control.markTouched(true);
+            return;
+          }
+
+          // Size validation
+          if (local.maxSize && file.size > local.maxSize) {
+            const maxKB = Math.round(local.maxSize / 1024);
+            local.control.setErrors({
+              size: local.sizeError || t`Max size is ${maxKB}KB`,
+            });
+            local.control.markTouched(true);
+            return;
+          }
+
+          local.control.setErrors(null);
           local.control.setValue(files);
           local.control.markDirty(true);
         }}
         required={local.control.isRequired}
         disabled={local.control.isDisabled}
       />
-      <Show when={local.control.isTouched && !local.control.isValid}>
-        <For each={Object.keys(local.control.errors!)}>
-          {(errorMsg: string) => <small>{errorMsg}</small>}
-        </For>
-      </Show>
     </>
   );
 };
